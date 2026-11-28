@@ -1,6 +1,7 @@
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import "react-native-url-polyfill/auto";
 import { createClient, SupabaseClient } from "@supabase/supabase-js";
-import { games } from "../data/games";
+import { badges as achievementBadges, dailyPractices, games, levels } from "../data/games";
 
 const STORAGE_KEY = "basmat-mishkat.progress.v1";
 const supabaseUrl = process.env.EXPO_PUBLIC_SUPABASE_URL;
@@ -9,6 +10,9 @@ const supabaseKey = process.env.EXPO_PUBLIC_SUPABASE_ANON_KEY;
 export type PlayerProgress = {
   displayName: string;
   email?: string;
+  ageRange?: string;
+  wilaya?: string;
+  interests?: string[];
   xp: number;
   level: number;
   streak: number;
@@ -16,6 +20,7 @@ export type PlayerProgress = {
   completedGames: number;
   badges: string[];
   completedMissions: string[];
+  dailyPractices: Record<string, { date: string; reflection: string }>;
   dailyCompletedOn: string;
   onboardingComplete: boolean;
   notificationsEnabled: boolean;
@@ -38,9 +43,10 @@ export type ScoreReceipt = {
 export interface ProgressProvider {
   load(): Promise<PlayerProgress>;
   save(progress: PlayerProgress): Promise<PlayerProgress | void>;
-  authenticate(mode: "guest" | "login" | "register", email?: string, password?: string, displayName?: string): Promise<PlayerProgress>;
+  authenticate(mode: "guest" | "login" | "register", email?: string, password?: string, displayName?: string, profile?: Pick<PlayerProgress, "ageRange" | "wilaya" | "interests">): Promise<PlayerProgress>;
   submitScore(submission: ScoreSubmission, current: PlayerProgress): Promise<ScoreReceipt>;
   completeMission(missionId: string, current: PlayerProgress): Promise<PlayerProgress>;
+  completeDailyPractice(taskId: string, reflection: string, current: PlayerProgress): Promise<PlayerProgress>;
 }
 
 export const initialProgress: PlayerProgress = {
@@ -52,6 +58,7 @@ export const initialProgress: PlayerProgress = {
   completedGames: 0,
   badges: [],
   completedMissions: [],
+  dailyPractices: {},
   dailyCompletedOn: "",
   onboardingComplete: false,
   notificationsEnabled: true,
@@ -71,11 +78,18 @@ function updateActivity(current: PlayerProgress): PlayerProgress {
 }
 
 function grantBadges(progress: PlayerProgress): string[] {
-  const badges = new Set(progress.badges);
-  if (progress.completedGames >= 1) badges.add("first-game");
-  if (progress.streak >= 3) badges.add("three-day-streak");
-  if (progress.xp >= 100) badges.add("century");
-  return [...badges];
+  const earnedBadges = new Set(progress.badges);
+  for (const badge of achievementBadges) {
+    if (progress.xp >= badge.points) earnedBadges.add(badge.id);
+  }
+  return [...earnedBadges];
+}
+
+function levelForXp(xp: number) {
+  for (let index = levels.length - 1; index >= 0; index -= 1) {
+    if (xp >= levels[index].min) return index + 1;
+  }
+  return 1;
 }
 
 export class LocalProgressProvider implements ProgressProvider {
@@ -94,7 +108,7 @@ export class LocalProgressProvider implements ProgressProvider {
     return progress;
   }
 
-  async authenticate(mode: "guest" | "login" | "register", email?: string, _password?: string, displayName?: string) {
+  async authenticate(mode: "guest" | "login" | "register", email?: string, _password?: string, displayName?: string, profile?: Pick<PlayerProgress, "ageRange" | "wilaya" | "interests">) {
     if (mode === "login" || mode === "register") {
       if (!email?.trim()) throw new Error("يرجى إدخال البريد الإلكتروني.");
       if (mode === "register" && !_password) throw new Error("يرجى إدخال كلمة المرور.");
@@ -103,6 +117,7 @@ export class LocalProgressProvider implements ProgressProvider {
       ...(await this.load()),
       ...(email ? { email: email.trim() } : {}),
       ...(displayName?.trim() ? { displayName: displayName.trim() } : {}),
+      ...(profile ?? {}),
       onboardingComplete: true,
     };
     await this.save(next);
@@ -128,13 +143,14 @@ export class LocalProgressProvider implements ProgressProvider {
         correctCount += submission.answers[question.id] === question.answer ? 1 : 0;
       }
     }
-    const xpEarned = Math.round((correctCount / Math.max(1, totalCount)) * 30) + (correctCount === totalCount ? 5 : 0);
+    const alreadyCompletedDaily = Boolean(submission.daily && current.dailyCompletedOn === today());
+    const xpEarned = alreadyCompletedDaily ? 0 : Math.round((correctCount / Math.max(1, totalCount)) * 30) + (correctCount === totalCount ? 5 : 0);
     const active = updateActivity(current);
     const xp = active.xp + xpEarned;
     const progress: PlayerProgress = {
       ...active,
       xp,
-      level: Math.floor(xp / 100) + 1,
+      level: levelForXp(xp),
       completedGames: active.completedGames + 1,
       ...(submission.daily ? { dailyCompletedOn: today() } : {}),
       badges: grantBadges({ ...active, xp, completedGames: active.completedGames + 1 }),
@@ -153,8 +169,32 @@ export class LocalProgressProvider implements ProgressProvider {
     const progress: PlayerProgress = {
       ...active,
       xp,
-      level: Math.floor(xp / 100) + 1,
+      level: levelForXp(xp),
       completedMissions: [...active.completedMissions, missionId],
+    };
+    progress.badges = grantBadges(progress);
+    await this.save(progress);
+    return progress;
+  }
+
+  async completeDailyPractice(taskId: string, reflection: string, current: PlayerProgress) {
+    const task = dailyPractices.find((item) => item.id === taskId);
+    if (!task) throw new Error("الممارسة اليومية المطلوبة غير موجودة.");
+    const cleanReflection = reflection.trim();
+    if (task.reflection && cleanReflection.length < 3) throw new Error("أضف فائدة قصيرة تعلمتها من هذه الممارسة.");
+    if (cleanReflection.length > 280) throw new Error("يجب ألا يتجاوز التأمل ٢٨٠ حرفاً.");
+    const date = today();
+    if (current.dailyPractices[taskId]?.date === date) return current;
+    const active = updateActivity(current);
+    const xp = active.xp + task.points;
+    const progress: PlayerProgress = {
+      ...active,
+      xp,
+      level: levelForXp(xp),
+      dailyPractices: {
+        ...active.dailyPractices,
+        [taskId]: { date, reflection: cleanReflection },
+      },
     };
     progress.badges = grantBadges(progress);
     await this.save(progress);
@@ -186,12 +226,17 @@ class SupabaseProgressProvider implements ProgressProvider {
     const { data, error } = await this.client.rpc("save_player_preferences", {
       p_display_name: progress.displayName,
       p_notifications_enabled: progress.notificationsEnabled,
+      p_profile: {
+        ageRange: progress.ageRange ?? null,
+        wilaya: progress.wilaya ?? null,
+        interests: progress.interests ?? [],
+      },
     });
     if (error) throw error;
     return data?.progress ? { ...initialProgress, ...data.progress } as PlayerProgress : progress;
   }
 
-  async authenticate(mode: "guest" | "login" | "register", email?: string, password?: string, displayName?: string) {
+  async authenticate(mode: "guest" | "login" | "register", email?: string, password?: string, displayName?: string, profile?: Pick<PlayerProgress, "ageRange" | "wilaya" | "interests">) {
     if (mode === "guest") {
       const { error } = await this.client.auth.signInAnonymously();
       if (error) throw error;
@@ -201,7 +246,7 @@ class SupabaseProgressProvider implements ProgressProvider {
     }
     if (!email || !password) throw new Error("يرجى إدخال البريد الإلكتروني وكلمة المرور.");
     const result = mode === "register"
-      ? await this.client.auth.signUp({ email, password, options: { data: { display_name: displayName ?? "" } } })
+      ? await this.client.auth.signUp({ email, password, options: { data: { display_name: displayName ?? "", ...profile } } })
       : await this.client.auth.signInWithPassword({ email, password });
     if (result.error) throw result.error;
     if (mode === "register" && !result.data.session) {
@@ -212,6 +257,9 @@ class SupabaseProgressProvider implements ProgressProvider {
       ...current,
       displayName: displayName?.trim() || result.data.user?.user_metadata.display_name || email.split("@")[0],
       email,
+      ageRange: profile?.ageRange || current.ageRange || result.data.user?.user_metadata.ageRange,
+      wilaya: profile?.wilaya || current.wilaya || result.data.user?.user_metadata.wilaya,
+      interests: profile?.interests || current.interests || result.data.user?.user_metadata.interests || [],
       onboardingComplete: true,
     };
     if (result.data.session) await this.save(next);
@@ -241,9 +289,29 @@ class SupabaseProgressProvider implements ProgressProvider {
     if (!data || !data.progress) throw new Error("استجابة إنجاز المهمة غير صالحة.");
     return { ...initialProgress, ...data.progress } as PlayerProgress;
   }
+
+  async completeDailyPractice(taskId: string, reflection: string, _current: PlayerProgress) {
+    await this.userId();
+    const { data, error } = await this.client.rpc("complete_daily_practice", {
+      p_task_id: taskId,
+      p_reflection: reflection.trim(),
+    });
+    if (error) throw error;
+    if (!data || !data.progress) throw new Error("استجابة الممارسة اليومية غير صالحة.");
+    return { ...initialProgress, ...data.progress } as PlayerProgress;
+  }
 }
 
-const supabase = supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : undefined;
+const supabase = supabaseUrl && supabaseKey
+  ? createClient(supabaseUrl, supabaseKey, {
+      auth: {
+        storage: AsyncStorage,
+        autoRefreshToken: true,
+        persistSession: true,
+        detectSessionInUrl: false,
+      },
+    })
+  : undefined;
 
 export const progressProvider: ProgressProvider = supabase
   ? new SupabaseProgressProvider(supabase)

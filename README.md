@@ -1,6 +1,6 @@
 # بصمة مشكاة | Basmat Mishkat
 
-تطبيق تعلّم عربي باتجاه RTL، مبني بـ **React Native وExpo وTypeScript**. يتضمن رحلة تعريفية، حساباً تجريبياً أو ضيفاً، لوحة رئيسية، مسارات وألعاباً تفاعلية، تحدّياً يومياً، نقاط خبرة ومستويات ومواظبة وشارات، مهمات أثر، إعدادات، إشعارات داخل التطبيق، وشاشة أولية لمعاينة المحتوى.
+تطبيق تربوي شبابي جزائري باتجاه RTL، مبني بـ **React Native وExpo وTypeScript**، وشعاره «من المعرفة إلى الممارسة». يجمع بين ألعاب المواقف والمهارات، ممارسات يومية مع تأمل اختياري/مطلوب حسب المهمة، مسارات معرفة جزائرية، ونظام نقاط أثر وأوسمة بتصميم أخضر زمردي وذهبي وكريمي.
 
 > **الحالة الحالية:** هذا إصدار MVP يعمل محلياً افتراضياً. لا يتطلب Backend، ولا يدّعي تشغيل Supabase أو مصادقة حقيقية ما لم تُضبط بيانات الاعتماد ومخطط قاعدة البيانات أدناه. الحساب المحلي ليس نظام هوية آمنًا؛ التقدّم محفوظ في AsyncStorage على الجهاز.
 
@@ -28,7 +28,7 @@ npm test
 ## التشغيل المحلي وسلوك التقدّم
 
 - عند ترك متغيرات Supabase فارغة، يستخدم التطبيق مزوّد AsyncStorage محلياً؛ لا توجد مزامنة بين الأجهزة.
-- عمليات النتائج والمهام تمر عبر واجهة `ProgressProvider`. في الوضع المحلي تُحتسب النتيجة من محتوى اللعبة المعروف، وتُحفظ النقاط والمستوى والشارات والمواظبة على الجهاز.
+- عمليات النتائج والممارسات اليومية تمر عبر واجهة `ProgressProvider`. في الوضع المحلي تُحتسب النتيجة من محتوى اللعبة المعروف، وتُحفظ نقاط الأثر والمستوى والأوسمة والمواظبة على الجهاز.
 - في وضع Supabase، يرسل التطبيق الإجابات إلى دوال قاعدة البيانات (`submit_game_score` و`complete_mission`). على الخادم تُقارن الإجابات بمفاتيح لا يستطيع العميل قراءتها، ويُحسب التقدّم ويُحفظ هناك؛ لا يُعدّ مجموع النقاط المرسل من الواجهة مصدراً موثوقاً.
 - شاشة الإدارة ومعاينة الإشعارات ثابتة ومحلية؛ لا توجد صلاحيات إدارة أو إرسال إشعارات نظام فعلية في هذا الـMVP.
 
@@ -45,7 +45,7 @@ npm test
 
 4. أعد تشغيل Expo بعد تغيير المتغيرات. لا تضع `service_role` أو أي سرّ إداري داخل تطبيق الهاتف.
 
-إضافة بيانات الاعتماد وحدها لا تكفي: الدوال ومخطط SQL مطلوبان كي تعمل عمليات اللعب والمزامنة. يحتفظ Supabase بالمصادقة والتقدّم، بينما تبقى مفاتيح التصحيح على الخادم داخل `game_answer_keys`. عدّل بذور المفاتيح والمحتوى معاً عند تحديث الألعاب، واختبر سياسات RLS في مشروع تجريبي قبل النشر.
+إضافة بيانات الاعتماد وحدها لا تكفي: الدوال ومخطط SQL مطلوبان كي تعمل عمليات اللعب والمزامنة. يحتفظ Supabase بالمصادقة محلياً عبر AsyncStorage، بينما تبقى مفاتيح التصحيح على الخادم داخل `game_answer_keys`. مكافأة تحدّي اليوم تُصرف مرة واحدة يومياً على الخادم. عدّل بذور المفاتيح والمحتوى معاً عند تحديث الألعاب، واختبر سياسات RLS في مشروع تجريبي قبل النشر.
 
 ## البنية
 
@@ -65,7 +65,7 @@ supabase/schema.sql مخطط وسياسات ودوال RPC للخادم
 
 # Basmat Mishkat
 
-An Arabic, right-to-left learning app built with **React Native, Expo, and TypeScript**. The MVP includes onboarding, account/guest entry, a dashboard, learning categories, five playable game types (multiple choice, matching, ordering, true/false, and memory), a daily challenge, XP/levels/streaks/badges, impact missions, in-app notifications/settings, and a basic local content-preview screen.
+An Arabic, right-to-left learning app built with **React Native, Expo, and TypeScript**. The MVP is a youth education initiative for Algeria, branded around “From knowledge to practice.” It includes a branded dashboard, seven learning areas, six interactive play modes (situational decisions, timed multiple choice, matching, ordering, true/false, and memory), daily real-life practices with reflections, and an emerald/gold/cream visual system.
 
 > **Current status:** This is a working local-first MVP. It does not claim that Supabase or real authentication is active unless credentials and the database schema below are configured. Local accounts are not secure authentication; progress is stored on-device in AsyncStorage.
 
@@ -90,7 +90,7 @@ npm test
 
 ## Persistence and score trust
 
-With Supabase variables unset, an AsyncStorage provider persists progress only on the current device. Score submission and mission completion use a provider interface. In the Supabase configuration, answer keys are stored in a server-only table and RPC functions validate answers and calculate progress; client-computed totals are not treated as authoritative. The admin preview and notifications are local UI only—there is no admin authorization or OS push delivery in this MVP.
+With Supabase variables unset, an AsyncStorage provider persists progress only on the current device. Score submission, missions, and daily practices use a provider interface. In the Supabase configuration, answer keys are stored in a server-only table and RPC functions validate answers and calculate progress; client-computed totals are not treated as authoritative. The admin preview and notifications are local UI only—there is no admin authorization or OS push delivery in this MVP.
 
 ## Optional Supabase setup
 
@@ -100,3 +100,4 @@ With Supabase variables unset, an AsyncStorage provider persists progress only o
 4. Restart Expo. Never put the `service_role` key or another admin secret in a mobile app.
 
 Credentials alone do not make the backend operational: the supplied schema and RPCs are required for progress updates. Keep answer keys synchronized with game content and test RLS in a non-production project before release.
+Supabase Auth sessions persist on-device through AsyncStorage. The daily challenge reward is limited to one award per day by the server RPC; this does not make the local-only provider tamper-proof.

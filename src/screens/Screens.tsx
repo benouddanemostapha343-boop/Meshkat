@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import {
   ActivityIndicator,
@@ -7,11 +7,12 @@ import {
   TextInput,
   View,
 } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import { NativeStackScreenProps } from "@react-navigation/native-stack";
-import { useNavigation } from "@react-navigation/native";
+import { useFocusEffect, useNavigation } from "@react-navigation/native";
 import { ActionButton, Card, Label, Page, ProgressBar, SectionTitle } from "../components/UI";
-import { categories, GameDefinition, getGame, games, missions } from "../data/games";
+import { badges, categories, dailyPractices, GameDefinition, getGame, games, levels, missions } from "../data/games";
 import { useProgress } from "../context/ProgressContext";
 import { colors, spacing } from "../theme";
 import { isSupabaseConfigured, ScoreReceipt } from "../services/progress";
@@ -24,7 +25,7 @@ export type RootStackParamList = {
   GameLibrary: undefined;
   DailyChallenge: undefined;
   Game: { gameId: string; daily?: boolean };
-  GameResult: { receipt: ScoreReceipt; gameTitle: string; daily?: boolean };
+  GameResult: { receipt: ScoreReceipt; gameTitle: string; gameId: string; daily?: boolean };
   Achievements: undefined;
   Impact: undefined;
   Notifications: undefined;
@@ -35,6 +36,7 @@ export type RootStackParamList = {
 type TabsParamList = {
   Home: undefined;
   Explore: undefined;
+  Games: undefined;
   Missions: undefined;
   Profile: undefined;
 };
@@ -43,6 +45,13 @@ const Tabs = createBottomTabNavigator<TabsParamList>();
 const dateLabel = new Intl.DateTimeFormat("ar", { weekday: "long", day: "numeric", month: "long" }).format(new Date());
 const today = () => new Date().toISOString().slice(0, 10);
 
+function levelProgressFor(xp: number, levelNumber: number) {
+  const rank = levels[Math.min(Math.max(0, levelNumber - 1), levels.length - 1)] ?? levels[0];
+  const next = levels[Math.min(levelNumber, levels.length - 1)];
+  const target = next?.min ?? rank.max;
+  return { rank, target, progress: Math.max(0, Math.min(100, ((xp - rank.min) / Math.max(1, target - rank.min)) * 100)) };
+}
+
 function useRootNavigation() {
   return useNavigation<NativeStackScreenProps<RootStackParamList>["navigation"]>();
 }
@@ -50,8 +59,8 @@ function useRootNavigation() {
 export function WelcomeScreen({ navigation }: NativeStackScreenProps<RootStackParamList, "Welcome">) {
   const [step, setStep] = useState(0);
   const slides = [
-    { icon: "✦", title: "كل يوم، بصمة جديدة", body: "مساحة آمنة للتعلّم والمرح واكتشاف قيمنا الجميلة." },
-    { icon: "⌂", title: "تعلّم بطريقتك", body: "ألعاب قصيرة، تحديات يومية، وإنجازات تكبر معك." },
+    { icon: "☼", title: "من المعرفة إلى الممارسة", body: "مبادرة تربوية شبابية جزائرية تساعدك على تحويل ما تتعلمه إلى سلوك وأثر." },
+    { icon: "⌂", title: "كل فكرة بداية لأثر", body: "اكتشف ألعاباً ومواقف حياتية وممارسات يومية تنمّي قيمك ومهاراتك." },
   ];
   const slide = slides[step];
   return (
@@ -75,6 +84,9 @@ export function AccountScreen({ navigation }: NativeStackScreenProps<RootStackPa
   const [name, setName] = useState("");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [ageRange, setAgeRange] = useState("13–17");
+  const [wilaya, setWilaya] = useState("");
+  const [interests, setInterests] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
 
@@ -82,7 +94,7 @@ export function AccountScreen({ navigation }: NativeStackScreenProps<RootStackPa
     setBusy(true);
     setMessage("");
     try {
-      await authenticate(choice, email, password, name);
+      await authenticate(choice, email, password, name, choice === "register" ? { ageRange, wilaya: wilaya.trim(), interests } : undefined);
       navigation.replace("Main");
     } catch (error) {
       setMessage(error instanceof Error ? error.message : "تعذّر إنشاء الحساب.");
@@ -96,6 +108,16 @@ export function AccountScreen({ navigation }: NativeStackScreenProps<RootStackPa
       <Label style={styles.pageTitle}>{mode === "register" ? "أنشئ حسابك" : "مرحباً بعودتك"}</Label>
       <Label style={styles.muted}>رحلتك تبدأ بخطوة صغيرة اليوم.</Label>
       {mode === "register" && <TextInput value={name} onChangeText={setName} placeholder="الاسم الذي تحب أن نناديك به" placeholderTextColor={colors.muted} style={styles.input} textAlign="right" />}
+      {mode === "register" && <>
+        <Label style={styles.fieldLabel}>الفئة العمرية · دون تاريخ الميلاد</Label>
+        <View style={styles.chipRow}>{["13–17", "18–24", "25+"].map((age) => <Pressable key={age} onPress={() => setAgeRange(age)} style={[styles.selectionChip, ageRange === age && styles.selectionChipActive]}><Label style={[styles.selectionChipText, ageRange === age && styles.selectionChipTextActive]}>{age}</Label></Pressable>)}</View>
+        <TextInput value={wilaya} onChangeText={setWilaya} placeholder="الولاية (اختياري)" placeholderTextColor={colors.muted} style={styles.input} textAlign="right" />
+        <Label style={styles.fieldLabel}>ما المجالات التي تهمك؟ · اختياري</Label>
+        <View style={styles.chipRow}>{["القيم", "الكشافة", "القيادة", "البيئة", "ثقافة الجزائر"].map((interest) => {
+          const selected = interests.includes(interest);
+          return <Pressable key={interest} onPress={() => setInterests(selected ? interests.filter((item) => item !== interest) : [...interests, interest])} style={[styles.selectionChip, selected && styles.selectionChipActive]}><Label style={[styles.selectionChipText, selected && styles.selectionChipTextActive]}>{interest}</Label></Pressable>;
+        })}</View>
+      </>}
       <TextInput value={email} onChangeText={setEmail} placeholder="البريد الإلكتروني" placeholderTextColor={colors.muted} autoCapitalize="none" keyboardType="email-address" style={styles.input} textAlign="right" />
       <TextInput value={password} onChangeText={setPassword} placeholder="كلمة المرور" placeholderTextColor={colors.muted} secureTextEntry style={styles.input} textAlign="right" />
       {message ? <Label style={styles.error}>{message}</Label> : null}
@@ -109,54 +131,96 @@ export function AccountScreen({ navigation }: NativeStackScreenProps<RootStackPa
 
 export function MainTabs() {
   return (
-    <Tabs.Navigator screenOptions={{
-      headerShown: false,
-      tabBarStyle: styles.tabBar,
-      tabBarActiveTintColor: colors.emerald,
-      tabBarInactiveTintColor: colors.muted,
-      tabBarLabelStyle: styles.tabLabel,
-    }}>
-      <Tabs.Screen name="Home" component={HomeScreen} options={{ title: "الرئيسية", tabBarIcon: () => <Label style={styles.tabIcon}>⌂</Label> }} />
-      <Tabs.Screen name="Explore" component={ExploreScreen} options={{ title: "اكتشف", tabBarIcon: () => <Label style={styles.tabIcon}>✦</Label> }} />
-      <Tabs.Screen name="Missions" component={MissionsScreen} options={{ title: "أثرنا", tabBarIcon: () => <Label style={styles.tabIcon}>♡</Label> }} />
-      <Tabs.Screen name="Profile" component={ProfileScreen} options={{ title: "ملفي", tabBarIcon: () => <Label style={styles.tabIcon}>◉</Label> }} />
-    </Tabs.Navigator>
+    <View style={styles.appShell}>
+      <SafeAreaView edges={["top"]} style={styles.headerSafeArea}>
+        <BrandHeader />
+      </SafeAreaView>
+      <Tabs.Navigator screenOptions={{
+        headerShown: false,
+        tabBarStyle: styles.tabBar,
+        tabBarActiveTintColor: colors.emerald,
+        tabBarInactiveTintColor: colors.muted,
+        tabBarLabelStyle: styles.tabLabel,
+      }}>
+        <Tabs.Screen name="Home" component={HomeScreen} options={{ title: "الرئيسية", tabBarIcon: () => <Label style={styles.tabIcon}>⌂</Label> }} />
+        <Tabs.Screen name="Explore" component={ExploreScreen} options={{ title: "تعلّم", tabBarIcon: () => <Label style={styles.tabIcon}>▤</Label> }} />
+        <Tabs.Screen name="Games" component={GamesHubScreen} options={{ title: "الألعاب", tabBarIcon: () => <Label style={styles.tabIcon}>✧</Label> }} />
+        <Tabs.Screen name="Missions" component={MissionsScreen} options={{ title: "التحديات", tabBarIcon: () => <Label style={styles.tabIcon}>⚑</Label> }} />
+        <Tabs.Screen name="Profile" component={ProfileScreen} options={{ title: "حسابي", tabBarIcon: () => <Label style={styles.tabIcon}>◉</Label> }} />
+      </Tabs.Navigator>
+    </View>
   );
+}
+
+function BrandHeader() {
+  const navigation = useRootNavigation();
+  const { progress } = useProgress();
+  return <View style={styles.brandHeader}>
+    <View style={styles.brandIdentity}>
+      <View style={styles.brandEmblem}><Label style={styles.brandEmblemIcon}>☼</Label><Label style={styles.brandBook}>⌒</Label></View>
+      <View style={styles.brandCopy}>
+        <View style={styles.brandNameRow}><Label style={styles.brandName}>بصمة مشكاة</Label><Label style={styles.countryPill}>الجزائر 🇩🇿</Label></View>
+        <Label style={styles.brandTagline}>من المعرفة إلى الممارسة</Label>
+      </View>
+    </View>
+    <View style={styles.brandActions}>
+      <Pressable onPress={() => navigation.navigate("Notifications")} style={styles.headerButton}><Label style={styles.headerBell}>♧</Label></Pressable>
+      <View style={styles.pointsPill}><Label style={styles.pointsIcon}>✦</Label><Label style={styles.pointsValue}>{progress.xp}</Label><Label style={styles.pointsLabel}>أثر</Label></View>
+    </View>
+  </View>;
 }
 
 function HomeScreen() {
   const navigation = useRootNavigation();
   const { progress } = useProgress();
+  const [announcement, setAnnouncement] = useState("رحلة تربوية شبابية تجمع التعلم والمتعة، وتحول القيم إلى مواقف عملية تصنع الفرق.");
+  const [announcementError, setAnnouncementError] = useState("");
+  useFocusEffect(useCallback(() => {
+    let active = true;
+    AsyncStorage.getItem("basmat-mishkat.admin-preview.v1")
+      .then((value) => { if (active && value) setAnnouncement(value); })
+      .catch(() => { if (active) setAnnouncementError("تعذّر تحميل رسالة المعاينة."); });
+    return () => { active = false; };
+  }, []));
+  const { rank: currentLevel, target: nextTarget, progress: levelProgress } = levelProgressFor(progress.xp, progress.level);
   return (
-    <Page>
-      <View style={styles.homeTop}><Label style={styles.eyebrow}>{dateLabel}</Label><Pressable onPress={() => navigation.navigate("Notifications")}><Label style={styles.bell}>♧</Label></Pressable></View>
+    <Page safeTop={false}>
+      <View style={styles.homeTop}><Label style={styles.eyebrow}>{dateLabel}</Label><Label style={styles.projectLabel}>مشروع تربوي شبابي</Label></View>
       <Card style={styles.hero}>
-        <Label style={styles.heroGreeting}>السلام عليك يا {progress.displayName || "صديقنا"} ✨</Label>
-        <Label style={styles.heroTitle}>ما البصمة التي{`\n`}ستتركها اليوم؟</Label>
-        <Label style={styles.heroCaption}>خطوة صغيرة تصنع فرقاً كبيراً.</Label>
-        <ActionButton title="ابدأ تحدّي اليوم  ←" onPress={() => navigation.navigate("DailyChallenge")} />
+        <View style={styles.heroLantern}><Label style={styles.heroLanternText}>☼</Label></View>
+        <Label style={styles.heroGreeting}>مرحباً يا {progress.displayName || "صديقنا"} ✨</Label>
+        <Label style={styles.heroTagline}>من المعرفة إلى الممارسة</Label>
+        <Label style={styles.heroTitle}>ليست المعرفة مجرد معلومات نتعلمها، بل أثر نتركه في حياتنا وسلوكنا.</Label>
+        <Label style={styles.heroCaption}>{announcement}</Label>
+        {announcementError ? <Label style={styles.headerError}>{announcementError}</Label> : null}
+        <ActionButton title="ابدأ رحلة الأثر  ←" onPress={() => navigation.navigate("Games" as never)} />
       </Card>
-      <View style={styles.statsRow}>
-        <Stat value={`${progress.streak} 🔥`} label="أيام متتالية" />
-        <Stat value={`${progress.xp} ✦`} label="نقطة خبرة" />
-        <Stat value={`مستوى ${progress.level}`} label="مستواك" />
-      </View>
+      <Card style={styles.levelCard}>
+        <View style={styles.levelTop}>
+          <View style={styles.levelIcon}><Label style={styles.levelIconText}>{currentLevel.icon}</Label></View>
+          <View style={styles.flex}><Label style={styles.muted}>المستوى الحالي · الرتبة {progress.level}</Label><Label style={styles.levelName}>{currentLevel.name}</Label></View>
+          <View><Label style={styles.xpScore}>{progress.xp} أثر</Label><Label style={styles.muted}>من {nextTarget}</Label></View>
+        </View>
+        <ProgressBar value={levelProgress} />
+        <View style={styles.statsRow}>
+          <Stat value={`${progress.xp}`} label="نقاط الأثر" />
+          <Stat value={`${progress.badges.length}/${badges.length}`} label="الأوسمة" />
+          <Stat value={`${Object.values(progress.dailyPractices).filter((task) => task.date === today()).length}/${dailyPractices.length}`} label="ممارسات اليوم" />
+        </View>
+      </Card>
+      <View style={styles.featuredHeader}><Label style={styles.sectionText}>الألعاب التربوية التفاعلية</Label><Pressable onPress={() => navigation.navigate("Games" as never)}><Label style={styles.actionText}>عرض الكل</Label></Pressable></View>
+      {games.filter((game) => game.featured).map((game) => <GameCard key={game.id} game={game} onPress={() => navigation.navigate("Game", { gameId: game.id })} />)}
+      <Card style={styles.dailyShortcut}>
+        <View style={styles.dailyShortcutIcon}><Label style={styles.missionIcon}>⚑</Label></View>
+        <View style={styles.flex}><Label style={styles.dailyShortcutEyebrow}>بصمتك في الواقع</Label><Label style={styles.cardHeading}>ماذا طبّقت اليوم؟</Label><Label style={styles.muted}>سجّل ممارستك وحوّل الفكرة إلى أثر.</Label></View>
+        <Pressable onPress={() => navigation.navigate("Missions" as never)} style={styles.shortcutButton}><Label style={styles.shortcutButtonText}>سجّل</Label></Pressable>
+      </Card>
+      <SectionTitle title="مسارات التعلّم" action="كل المسارات" onAction={() => navigation.navigate("Explore" as never)} />
+      {categories.filter((item) => item.available).slice(0, 3).map((item) => <CategoryRow key={item.title} item={item} onPress={() => navigation.navigate("Game", { gameId: item.gameId })} />)}
+      <Card style={styles.quoteCard}><Label style={styles.quoteMark}>“</Label><Label style={styles.quoteText}>الأثر الحقيقي لا يقاس بما نعرفه، بل بما نطبقه.</Label><Label style={styles.quoteAttribution}>بصمة مشكاة · الجزائر</Label></Card>
       <Card style={styles.streakCard}>
-        <View style={styles.row}><Label style={styles.streakCount}>🔥 {progress.streak} أيام</Label><Label style={styles.cardHeading}>مواظبتك تضيء الطريق</Label></View>
-        <Label style={styles.muted}>عد غداً لتحافظ على سلسلة تعلّمك.</Label>
-      </Card>
-      <SectionTitle title="رحلتك اليوم" action="عرض الكل" onAction={() => navigation.navigate("GameLibrary")} />
-      <Card style={styles.rowCard}>
-        <View style={styles.gameBadge}><Label style={styles.gameIcon}>✦</Label></View>
-        <View style={styles.flex}><Label style={styles.cardHeading}>لعبة اليوم بانتظارك</Label><Label style={styles.muted}>تعلّم شيئاً جديداً في دقائق</Label></View>
-        <Pressable onPress={() => navigation.navigate("GameLibrary")}><Label style={styles.arrow}>‹</Label></Pressable>
-      </Card>
-      <SectionTitle title="مسارات التعلّم" action="كل المسارات" onAction={() => navigation.navigate("Categories")} />
-      <View style={styles.categoryGrid}>{categories.slice(0, 4).map((item) => <CategoryTile key={item.title} item={item} onPress={() => navigation.navigate("Game", { gameId: item.gameId })} />)}</View>
-      <Card style={styles.missionBanner}>
-        <Label style={styles.missionIcon}>♡</Label><Label style={styles.cardHeading}>بصمتك تتجاوز الشاشة</Label>
-        <Label style={styles.muted}>اكتشف مبادرات صغيرة لأثرٍ أجمل.</Label>
-        <ActionButton title="اكتشف مبادراتنا" secondary onPress={() => navigation.navigate("Impact")} />
+        <View style={styles.row}><Label style={styles.streakCount}>🔥 {progress.streak} أيام</Label><Label style={styles.cardHeading}>كل يوم فرصة لبصمة جديدة</Label></View>
+        <Label style={styles.muted}>لا بأس إن فاتك يوم؛ ابدأ من جديد متى استطعت.</Label>
       </Card>
     </Page>
   );
@@ -173,15 +237,31 @@ function CategoryTile({ item, onPress }: { item: (typeof categories)[number]; on
 function ExploreScreen() {
   const navigation = useRootNavigation();
   return (
-    <Page>
-      <Label style={styles.eyebrow}>مكتبة مشكاة</Label><Label style={styles.pageTitle}>تعلّم باللعب</Label>
-      <Label style={styles.muted}>اختر مسارك، واكتشف شيئاً جديداً كل يوم.</Label>
-      <View style={styles.categoryGrid}>{categories.map((item) => <CategoryTile key={item.title} item={item} onPress={() => navigation.navigate("Game", { gameId: item.gameId })} />)}</View>
-      <SectionTitle title="الألعاب" action="كل الألعاب" onAction={() => navigation.navigate("GameLibrary")} />
-      {games.map((game) => <GameCard key={game.id} game={game} onPress={() => navigation.navigate("Game", { gameId: game.id })} />)}
-      <ActionButton title="تحدّي اليوم" onPress={() => navigation.navigate("DailyChallenge")} />
+    <Page safeTop={false}>
+      <Label style={styles.eyebrow}>تعلّم واكتشف</Label><Label style={styles.pageTitle}>مسارات بصمة مشكاة</Label>
+      <Label style={styles.muted}>معرفة وقيم ومهارات تنمو معك، من الفهم إلى الممارسة.</Label>
+      <Card style={styles.pathBanner}><Label style={styles.pathBannerIcon}>☼</Label><Label style={styles.cardHeading}>رحلة الصدق · بداية تفاعلية</Label><Label style={styles.muted}>تأمل مواقف واقعية، واختر كيف تحوّل قيمة الصدق إلى ممارسة.</Label><ActionButton title="ابدأ الرحلة" secondary onPress={() => navigation.navigate("Game", { gameId: "scenario" })} /></Card>
+      <SectionTitle title="اختر مجالاً يهمك" />
+      {categories.map((item) => <CategoryRow key={item.title} item={item} onPress={() => navigation.navigate("Game", { gameId: item.gameId })} />)}
+      <Card style={styles.editorialNote}><Label style={styles.cardHeading}>المعرفة بأمانة</Label><Label style={styles.muted}>المحتوى الديني يحتاج إلى مراجعة موثوقة قبل نشره. هذه النسخة تعرض أنشطة قيمية ومعارف عامة فقط.</Label></Card>
     </Page>
   );
+}
+
+function GamesHubScreen() {
+  const navigation = useRootNavigation();
+  return <Page safeTop={false}>
+    <Label style={styles.eyebrow}>تعلّم بالتجربة</Label><Label style={styles.pageTitle}>عالم الألعاب</Label>
+    <Card style={styles.gamesIntro}><Label style={styles.cardHeading}>مختبر الألعاب التربوية</Label><Label style={styles.muted}>اختر لعبة لتحوّل الفهم إلى ممارسة، واكتشف أفكاراً جديدة لخدمة مجتمعك.</Label></Card>
+    {games.map((game, index) => <Card key={game.id} style={styles.gameFeatureCard}>
+      <View style={[styles.gameFeatureHead, index % 2 === 0 ? styles.gameFeatureGreen : styles.gameFeatureGold]}>
+        <View style={styles.gameFeatureIcon}><Label style={styles.gameIcon}>{game.icon}</Label></View>
+        <View style={styles.flex}><Label style={[styles.gameFeatureTitle, index % 2 !== 0 && styles.gameFeatureTitleDark]}>{game.title}</Label><Label style={[styles.gameFeatureSub, index % 2 !== 0 && styles.gameFeatureSubDark]}>{game.subtitle}</Label></View>
+      </View>
+      <Label style={styles.muted}>{game.kind === "scenario" ? "واجه مواقف من المدرسة والحي والأسرة، واختر السلوك الذي يصنع أثراً إيجابياً." : game.kind === "quiz" ? "اختبر معلوماتك في القيم والثقافة الجزائرية بأسئلة قصيرة ومؤقّت لكل سؤال." : game.kind === "ordering" ? "رتّب خطوات المبادرات المجتمعية، من ملاحظة الحاجة إلى استدامة الأثر." : game.subtitle}</Label>
+      <View style={styles.gameFeatureFooter}><Label style={styles.gameDuration}>{game.duration} · نقاط أثر عند الإكمال</Label><ActionButton title="العب الآن ←" onPress={() => navigation.navigate("Game", { gameId: game.id })} /></View>
+    </Card>)}
+  </Page>;
 }
 
 function GameCard({ game, onPress }: { game: GameDefinition; onPress: () => void }) {
@@ -194,18 +274,22 @@ function GameCard({ game, onPress }: { game: GameDefinition; onPress: () => void
 
 export function GameLibraryScreen() {
   const navigation = useRootNavigation();
-  return <Page><Label style={styles.eyebrow}>مكتبة مشكاة</Label><Label style={styles.pageTitle}>اختر لعبة</Label><Label style={styles.muted}>خمس طرق ممتعة للتعلّم، والإنجاز لك.</Label>{games.map((game) => <GameCard key={game.id} game={game} onPress={() => navigation.navigate("Game", { gameId: game.id })} />)}</Page>;
+  return <Page><Label style={styles.eyebrow}>مكتبة مشكاة</Label><Label style={styles.pageTitle}>اختر لعبة</Label><Label style={styles.muted}>ألعاب تربوية تفاعلية، تركّز على الفهم والتطبيق.</Label>{games.map((game) => <GameCard key={game.id} game={game} onPress={() => navigation.navigate("Game", { gameId: game.id })} />)}</Page>;
 }
 
 export function CategoriesScreen() {
   const navigation = useRootNavigation();
-  return <Page><Label style={styles.eyebrow}>مساراتنا</Label><Label style={styles.pageTitle}>تعلّم ما تحب</Label>{categories.map((item) => <Pressable key={item.title} onPress={() => navigation.navigate("Game", { gameId: item.gameId })}><Card style={styles.rowCard}><Label style={styles.categoryIcon}>{item.icon}</Label><View style={styles.flex}><Label style={styles.cardHeading}>{item.title}</Label><Label style={styles.muted}>أنشطة وألعاب قصيرة بانتظارك</Label></View><Label style={styles.arrow}>‹</Label></Card></Pressable>)}</Page>;
+  return <Page><Label style={styles.eyebrow}>مساراتنا</Label><Label style={styles.pageTitle}>تعلّم ما تحب</Label>{categories.map((item) => <CategoryRow key={item.title} item={item} onPress={() => navigation.navigate("Game", { gameId: item.gameId })} />)}</Page>;
+}
+
+function CategoryRow({ item, onPress }: { item: (typeof categories)[number]; onPress: () => void }) {
+  return <Pressable disabled={!item.available} onPress={onPress}><Card style={[styles.rowCard, !item.available && styles.lockedCard]}><View style={[styles.categoryIconBox, { backgroundColor: item.tint }]}><Label style={styles.categoryIcon}>{item.icon}</Label></View><View style={styles.flex}><Label style={styles.cardHeading}>{item.title}</Label><Label style={styles.muted}>{item.detail}</Label></View><Label style={item.available ? styles.arrow : styles.comingSoon}>قريباً</Label></Card></Pressable>;
 }
 
 export function DailyChallengeScreen() {
   const navigation = useRootNavigation();
   const { progress } = useProgress();
-  return <Page><Label style={styles.eyebrow}>تحدّي اليوم</Label><Label style={styles.pageTitle}>بصمة صغيرة، أثر كبير</Label><Card style={styles.dailyCard}><Label style={styles.dailyIcon}>✦</Label><Label style={styles.cardHeading}>تحدّي القيم اليومية</Label><Label style={styles.muted}>أجب عن أسئلة اليوم، واجمع نقاط الخبرة وحافظ على مواظبتك.</Label>  <Label style={styles.pill}>{progress.dailyCompletedOn === today() ? "أنجزت تحدّي اليوم ✓" : "مكافأة الإنجاز: حتى ٣٥ نقطة"}</Label></Card>{progress.dailyCompletedOn !== today() && <ActionButton title="ابدأ التحدّي" onPress={() => navigation.navigate("Game", { gameId: "quiz", daily: true })} />}<Label style={styles.muted}>يتجدد التحدّي مع بداية كل يوم.</Label></Page>;
+  return <Page><Label style={styles.eyebrow}>تحدّي اليوم</Label><Label style={styles.pageTitle}>بصمة صغيرة، أثر كبير</Label><Card style={styles.dailyCard}><Label style={styles.dailyIcon}>✦</Label><Label style={styles.cardHeading}>مشكاة القيم</Label><Label style={styles.muted}>خمس أسئلة قصيرة عن المبادرة والقيم والثقافة الجزائرية.</Label><Label style={styles.pill}>{progress.dailyCompletedOn === today() ? "أنجزت تحدّي اليوم ✓" : "مكافأة الإنجاز: حتى ٣٥ نقطة أثر"}</Label></Card>{progress.dailyCompletedOn !== today() && <ActionButton title="ابدأ التحدّي" onPress={() => navigation.navigate("Game", { gameId: "quiz", daily: true })} />}<Label style={styles.muted}>يتجدد التحدّي مع بداية كل يوم.</Label></Page>;
 }
 
 type GameProps = NativeStackScreenProps<RootStackParamList, "Game">;
@@ -221,6 +305,9 @@ export function GameScreen({ route, navigation }: GameProps) {
   const [memoryOpen, setMemoryOpen] = useState<number[]>([]);
   const [memoryMatched, setMemoryMatched] = useState<number[]>([]);
   const [orderItems, setOrderItems] = useState<string[]>([]);
+  const [selectedAnswer, setSelectedAnswer] = useState<string | null>(null);
+  const [timeLeft, setTimeLeft] = useState(15);
+  const [orderChecked, setOrderChecked] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const startedAt = useMemo(() => Date.now(), []);
@@ -235,6 +322,27 @@ export function GameScreen({ route, navigation }: GameProps) {
     }
   }, [game, question]);
 
+  useEffect(() => {
+    if (game?.kind !== "quiz" || !question || selectedAnswer !== null || busy) return;
+    const timer = setInterval(() => {
+      setTimeLeft((remaining) => {
+        if (remaining <= 1) {
+          setAnswers((previous) => ({ ...previous, [question.id]: "" }));
+          setSelectedAnswer("__timeout__");
+          return 0;
+        }
+        return remaining - 1;
+      });
+    }, 1000);
+    return () => clearInterval(timer);
+  }, [game?.kind, question?.id, selectedAnswer, busy]);
+
+  useEffect(() => {
+    setSelectedAnswer(null);
+    setTimeLeft(15);
+    setOrderChecked(false);
+  }, [questionIndex]);
+
   if (!game || !question) return <Page><Label>اللعبة غير متاحة حالياً.</Label></Page>;
 
   const finish = async (allAnswers: Record<string, string>) => {
@@ -242,7 +350,7 @@ export function GameScreen({ route, navigation }: GameProps) {
     setError("");
     try {
       const receipt = await submitScore({ gameId: game.id, answers: allAnswers, durationSeconds: Math.max(1, Math.floor((Date.now() - startedAt) / 1000)), daily });
-      navigation.replace("GameResult", { receipt, gameTitle: game.title, daily });
+      navigation.replace("GameResult", { receipt, gameTitle: game.title, gameId: game.id, daily });
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : "تعذّر حفظ النتيجة. حاول مرة أخرى.");
       setBusy(false);
@@ -253,6 +361,15 @@ export function GameScreen({ route, navigation }: GameProps) {
     const updated = { ...answers, [key]: value };
     setAnswers(updated);
     if (questionIndex + 1 >= game.questions.length) void finish(updated);
+    else setQuestionIndex(questionIndex + 1);
+  };
+  const chooseOption = (option: string) => {
+    if (selectedAnswer !== null || busy) return;
+    setAnswers((previous) => ({ ...previous, [question.id]: option }));
+    setSelectedAnswer(option);
+  };
+  const continueGame = () => {
+    if (questionIndex + 1 >= game.questions.length) void finish(answers);
     else setQuestionIndex(questionIndex + 1);
   };
   const pairs = question.pairs ?? [];
@@ -284,10 +401,17 @@ export function GameScreen({ route, navigation }: GameProps) {
     <View style={styles.gameHeader}><Pressable onPress={() => navigation.goBack()}><Label style={styles.back}>رجوع ‹</Label></Pressable><Label style={styles.muted}>{questionIndex + 1} / {game.questions.length}</Label></View>
     <ProgressBar value={questionIndex + 1} max={game.questions.length} />
     <Label style={styles.pageTitle}>{game.title}</Label>
+    {game.kind === "quiz" && <View style={styles.timerCard}><Label style={styles.timerText}>⏱ {timeLeft} ثانية</Label><ProgressBar value={timeLeft} max={15} /></View>}
+    {question.context ? <Label style={styles.contextPill}>{question.context}</Label> : null}
     <Card style={styles.questionCard}><Label style={styles.prompt}>{question.prompt}</Label></Card>
-    {game.kind === "quiz" || game.kind === "trueFalse" ? (question.options ?? []).map((option) => (
-      <Pressable key={option} onPress={() => next(question.id, option)}><Card style={styles.option}><Label style={styles.optionText}>{option}</Label><Label style={styles.optionArrow}>‹</Label></Card></Pressable>
+    {game.kind === "quiz" || game.kind === "trueFalse" || game.kind === "scenario" ? (question.options ?? []).map((option) => (
+      <Pressable key={option} disabled={selectedAnswer !== null || busy} onPress={() => chooseOption(option)}><Card style={[styles.option, selectedAnswer === option && (option === question.answer ? styles.answerCorrect : styles.answerWrong), selectedAnswer !== null && option === question.answer && styles.answerCorrect]}><Label style={styles.optionText}>{option}</Label><Label style={styles.optionArrow}>{selectedAnswer !== null && option === question.answer ? "✓" : "‹"}</Label></Card></Pressable>
     )) : null}
+    {(game.kind === "quiz" || game.kind === "trueFalse" || game.kind === "scenario") && selectedAnswer !== null && <Card style={selectedAnswer === question.answer ? styles.feedbackCorrect : styles.feedbackHint}>
+      <Label style={styles.feedbackTitle}>{selectedAnswer === "__timeout__" ? "انتهى الوقت" : selectedAnswer === question.answer ? "أحسنت! اختيار موفق" : "تأمل في الموقف"}</Label>
+      <Label style={styles.muted}>{question.explanation ?? `الإجابة المناسبة: ${question.answer}`}</Label>
+      <ActionButton title={questionIndex + 1 === game.questions.length ? "إنهاء الجولة" : "السؤال التالي ←"} onPress={continueGame} />
+    </Card>}
     {game.kind === "matching" && pairs.map((pair, index) => <View key={pair.left} style={styles.matchRow}>
       <Pressable onPress={() => setSelectedLeft(index)} disabled={matched.includes(index)} style={[styles.matchOption, selectedLeft === index && styles.matchSelected, matched.includes(index) && styles.matchCorrect]}><Label style={styles.optionText}>{pair.left}</Label></Pressable>
       <Pressable onPress={() => {
@@ -306,7 +430,7 @@ export function GameScreen({ route, navigation }: GameProps) {
         setSelectedLeft(null);
       }} disabled={matched.includes(index)} style={[styles.matchOption, matched.includes(index) && styles.matchCorrect]}><Label style={styles.optionText}>{pair.right}</Label></Pressable>
     </View>)}
-    {game.kind === "ordering" && <View style={styles.orderList}>{orderItems.map((item, index) => <Card key={`${item}-${index}`} style={styles.orderRow}><View style={styles.orderControls}><Pressable onPress={() => { const moved = [...orderItems]; if (index < moved.length - 1) [moved[index], moved[index + 1]] = [moved[index + 1], moved[index]]; setOrder(moved); }}><Label style={styles.orderControl}>↓</Label></Pressable><Pressable onPress={() => { const moved = [...orderItems]; if (index > 0) [moved[index], moved[index - 1]] = [moved[index - 1], moved[index]]; setOrder(moved); }}><Label style={styles.orderControl}>↑</Label></Pressable></View><Label style={styles.flex}>{item}</Label><Label style={styles.orderIndex}>{index + 1}</Label></Card>)}<ActionButton title="تأكيد الترتيب" onPress={() => next(question.id, orderItems.join("|"))} /></View>}
+    {game.kind === "ordering" && <View style={styles.orderList}>{orderItems.map((item, index) => <Card key={`${item}-${index}`} style={styles.orderRow}><View style={styles.orderControls}><Pressable onPress={() => { const moved = [...orderItems]; if (index < moved.length - 1) [moved[index], moved[index + 1]] = [moved[index + 1], moved[index]]; setOrder(moved); }}><Label style={styles.orderControl}>↓</Label></Pressable><Pressable onPress={() => { const moved = [...orderItems]; if (index > 0) [moved[index], moved[index - 1]] = [moved[index - 1], moved[index]]; setOrder(moved); }}><Label style={styles.orderControl}>↑</Label></Pressable></View><Label style={styles.flex}>{item}</Label><Label style={styles.orderIndex}>{index + 1}</Label></Card>)}{orderChecked ? <Card style={orderItems.join("|") === question.answer ? styles.feedbackCorrect : styles.feedbackHint}><Label style={styles.feedbackTitle}>{orderItems.join("|") === question.answer ? "ترتيب موفق!" : "راجع خطوات المبادرة"}</Label><Label style={styles.muted}>{question.explanation}</Label><ActionButton title={questionIndex + 1 === game.questions.length ? "إنهاء الجولة" : "المتابعة ←"} onPress={() => next(question.id, orderItems.join("|"))} /></Card> : <ActionButton title="تحقق من الترتيب ✓" onPress={() => { setAnswers((previous) => ({ ...previous, [question.id]: orderItems.join("|") })); setOrderChecked(true); }} />}</View>}
     {game.kind === "memory" && <View style={styles.memoryGrid}>{memoryCards.map((card, index) => {
       const open = memoryOpen.includes(index) || memoryMatched.includes(index);
       return <Pressable key={index} onPress={() => chooseMemory(index)} style={[styles.memoryCard, open && styles.memoryCardOpen]}><Label style={styles.memoryText}>{open ? card : "✦"}</Label></Pressable>;
@@ -320,15 +444,17 @@ export function GameScreen({ route, navigation }: GameProps) {
 }
 
 function GameResultScreen({ route, navigation }: NativeStackScreenProps<RootStackParamList, "GameResult">) {
-  const { receipt, gameTitle, daily } = route.params;
+  const { receipt, gameTitle, gameId, daily } = route.params;
   const { progress } = useProgress();
-  return <Page scroll={false}><View style={styles.resultWrap}><View style={styles.resultSeal}><Label style={styles.resultSealText}>{receipt.correctCount === receipt.totalCount ? "✦" : "✓"}</Label></View><Label style={styles.eyebrow}>أحسنت صنعاً!</Label><Label style={styles.pageTitle}>{receipt.correctCount === receipt.totalCount ? "إنجاز رائع" : "كل خطوة تعلّم"}</Label><Label style={styles.muted}>{gameTitle} • {receipt.correctCount} من {receipt.totalCount} إجابات صحيحة</Label><Card style={styles.resultCard}><Label style={styles.resultXp}>+{receipt.xpEarned} ✦</Label><Label style={styles.cardHeading}>نقطة خبرة جديدة</Label><ProgressBar value={progress.xp % 100} /><Label style={styles.muted}>المستوى {progress.level} · {progress.xp} نقطة إجمالاً</Label></Card>{daily && <Label style={styles.successText}>أنجزت تحدّي اليوم بنجاح ✓</Label>}<ActionButton title="العودة للرئيسية" onPress={() => navigation.popToTop()} /><ActionButton title="العب مرة أخرى" secondary onPress={() => navigation.replace("Game", { gameId: "quiz", daily })} /></View></Page>;
+  const { rank, progress: rankProgress } = levelProgressFor(progress.xp, progress.level);
+  return <Page scroll={false}><View style={styles.resultWrap}><View style={styles.resultSeal}><Label style={styles.resultSealText}>{receipt.correctCount === receipt.totalCount ? "✦" : "✓"}</Label></View><Label style={styles.eyebrow}>أحسنت صنعاً!</Label><Label style={styles.pageTitle}>{receipt.correctCount === receipt.totalCount ? "إنجاز رائع" : "كل خطوة تعلّم"}</Label><Label style={styles.muted}>{gameTitle} • {receipt.correctCount} من {receipt.totalCount} إجابات مناسبة</Label><Card style={styles.resultCard}><Label style={styles.resultXp}>+{receipt.xpEarned} أثر</Label><Label style={styles.cardHeading}>نقاط أثر جديدة</Label><ProgressBar value={rankProgress} /><Label style={styles.muted}>{rank.name} · {progress.xp} نقطة أثر</Label></Card>{daily && <Label style={styles.successText}>أنجزت تحدّي اليوم بنجاح ✓</Label>}<ActionButton title="العودة للرئيسية" onPress={() => navigation.popToTop()} /><ActionButton title="العب مرة أخرى" secondary onPress={() => navigation.replace("Game", { gameId, daily: false })} /></View></Page>;
 }
 
 export function ProfileScreen() {
   const navigation = useRootNavigation();
   const { progress } = useProgress();
-  return <Page><Label style={styles.eyebrow}>مساحتك</Label><Label style={styles.pageTitle}>ملفي الشخصي</Label><Card style={styles.profileHero}><View style={styles.avatar}><Label style={styles.avatarText}>م</Label></View><Label style={styles.profileName}>{progress.displayName}</Label><Label style={styles.muted}>{progress.email || "ضيف في رحلة مشكاة"}</Label><Label style={styles.pill}>المستوى {progress.level} • {progress.xp} نقطة خبرة</Label></Card><Card><View style={styles.row}><Label style={styles.statValue}>🔥 {progress.streak}</Label><Label style={styles.cardHeading}>سلسلة أيام التعلّم</Label></View><ProgressBar value={progress.xp % 100} /><Label style={styles.muted}>{100 - progress.xp % 100} نقطة للمستوى التالي</Label></Card><View style={styles.statsRow}><Stat value={`${progress.completedGames}`} label="لعبة مكتملة" /><Stat value={`${progress.badges.length}`} label="شارة مكتسبة" /></View><MenuRow label="إنجازاتي وشاراتي" icon="✧" onPress={() => navigation.navigate("Achievements")} /><MenuRow label="رسائل وإشعارات" icon="♧" onPress={() => navigation.navigate("Notifications")} /><MenuRow label="الإعدادات" icon="⚙" onPress={() => navigation.navigate("Settings")} /><MenuRow label="مساحة إدارة المحتوى" icon="▤" onPress={() => navigation.navigate("Admin")} /></Page>;
+  const { rank: currentLevel, progress: rankProgress } = levelProgressFor(progress.xp, progress.level);
+  return <Page safeTop={false}><Label style={styles.eyebrow}>مساحتك</Label><Label style={styles.pageTitle}>ملفي الشخصي</Label><Card style={styles.profileHero}><View style={styles.avatar}><Label style={styles.avatarText}>م</Label></View><Label style={styles.profileName}>{progress.displayName}</Label><Label style={styles.muted}>{progress.email || "عضو في رحلة مشكاة · الجزائر"}</Label><Label style={styles.pill}>{currentLevel.name} • {progress.xp} نقطة أثر</Label>{progress.ageRange || progress.wilaya ? <Label style={styles.muted}>{[progress.ageRange, progress.wilaya].filter(Boolean).join(" · ")}</Label> : null}{progress.interests?.length ? <Label style={styles.muted}>اهتماماتك: {progress.interests.join(" · ")}</Label> : null}</Card><Card><View style={styles.row}><Label style={styles.statValue}>🔥 {progress.streak}</Label><Label style={styles.cardHeading}>أيام شاركت فيها بالتعلّم</Label></View><ProgressBar value={rankProgress} /><Label style={styles.muted}>كل تقدّم يستحق التقدير؛ عُد إلى رحلتك متى استطعت.</Label></Card><View style={styles.statsRow}><Stat value={`${progress.completedGames}`} label="جولة لعب" /><Stat value={`${progress.badges.length}`} label="وسام أثر" /></View><MenuRow label="إنجازاتي وأوسمة الأثر" icon="✧" onPress={() => navigation.navigate("Achievements")} /><MenuRow label="بصمتي في الواقع" icon="♡" onPress={() => navigation.navigate("Impact")} /><MenuRow label="رسائل وإشعارات" icon="♧" onPress={() => navigation.navigate("Notifications")} /><MenuRow label="الإعدادات" icon="⚙" onPress={() => navigation.navigate("Settings")} /><MenuRow label="إدارة المحتوى · معاينة محلية" icon="▤" onPress={() => navigation.navigate("Admin")} /></Page>;
 }
 
 function MenuRow({ label, icon, onPress }: { label: string; icon: string; onPress: () => void }) {
@@ -337,35 +463,57 @@ function MenuRow({ label, icon, onPress }: { label: string; icon: string; onPres
 
 export function AchievementsScreen() {
   const { progress } = useProgress();
-  const badges = [
-    { id: "first-game", title: "خطوتك الأولى", detail: "أكمل أول لعبة", icon: "✦" },
-    { id: "three-day-streak", title: "مواظب مشكاة", detail: "تعلّم ثلاثة أيام متتالية", icon: "🔥" },
-    { id: "century", title: "جامع المعرفة", detail: "اجمع ١٠٠ نقطة خبرة", icon: "🏅" },
-  ];
-  return <Page><Label style={styles.eyebrow}>إنجازاتك</Label><Label style={styles.pageTitle}>كل بصمة تستحق الاحتفاء</Label><Label style={styles.muted}>{progress.badges.length} من {badges.length} شارات مكتسبة</Label>{badges.map((badge) => {
+  return <Page><Label style={styles.eyebrow}>إنجازاتك</Label><Label style={styles.pageTitle}>أوسمة صنّاع الأثر</Label><Label style={styles.muted}>أوسمتك تحتفي بخطواتك في التعلّم والممارسة.</Label><Card style={styles.badgeIntro}><Label style={styles.cardHeading}>{levels[Math.min(progress.level - 1, levels.length - 1)]?.name ?? levels[0].name}</Label><Label style={styles.muted}>{progress.xp} نقطة أثر · {progress.badges.length} من {badges.length} أوسمة</Label></Card>{badges.map((badge) => {
     const earned = progress.badges.includes(badge.id);
-    return <Card key={badge.id} style={[styles.rowCard, !earned && styles.lockedCard]}><Label style={styles.badgeIcon}>{earned ? badge.icon : "◇"}</Label><View style={styles.flex}><Label style={styles.cardHeading}>{badge.title}</Label><Label style={styles.muted}>{badge.detail}</Label></View><Label style={earned ? styles.successText : styles.muted}>{earned ? "مكتسبة" : "مستمرة"}</Label></Card>;
-  })}</Page>;
+    return <Card key={badge.id} style={[styles.rowCard, !earned && styles.lockedCard]}><Label style={styles.badgeIcon}>{earned ? badge.icon : "◇"}</Label><View style={styles.flex}><Label style={styles.cardHeading}>{badge.title}</Label><Label style={styles.muted}>{badge.detail}</Label><Label style={styles.muted}>تُكتسب عند بلوغ {badge.points} نقطة أثر</Label></View><Label style={earned ? styles.successText : styles.muted}>{earned ? "مُكتسب ✓" : "مستمر"}</Label></Card>;
+  })}<Card style={styles.quoteCard}><Label style={styles.quoteText}>بصمة مشكاة... لأن المعرفة الحقيقية تترك بصمة.</Label><Label style={styles.quoteAttribution}>كل معرفة خطوة نحو سلوك أفضل</Label></Card></Page>;
 }
 
 export function MissionsScreen() {
-  return <MissionList />;
+  const { progress } = useProgress();
+  const completed = dailyPractices.filter((task) => progress.dailyPractices[task.id]?.date === today()).length;
+  return <Page safeTop={false}>
+    <Label style={styles.eyebrow}>من المعرفة إلى الممارسة</Label>
+    <Label style={styles.pageTitle}>بصمتي اليومية</Label>
+    <Label style={styles.muted}>اختر ممارسة تناسب يومك. الخطوات الصغيرة تصنع فرقاً، ولا بأس إن فاتك يوم.</Label>
+    <Card style={styles.dailyProgressCard}>
+      <View style={styles.row}><Label style={styles.dailyProgressValue}>{completed}/{dailyPractices.length} مُنجز</Label><Label style={styles.cardHeading}>أثر اليوم</Label></View>
+      <ProgressBar value={completed} max={dailyPractices.length} />
+      <Label style={styles.dailyProgressNote}>الممارسة لك ولمجتمعك؛ النقاط تذكير بالتقدّم وليست منافسة.</Label>
+    </Card>
+    {dailyPractices.map((task) => <DailyPracticeCard key={task.id} task={task} completed={progress.dailyPractices[task.id]?.date === today()} />)}
+    <Card style={styles.reflectionBanner}><Label style={styles.cardHeading}>تأمل صغير</Label><Label style={styles.muted}>ما الفكرة التي فهمتها؟ وكيف ستطبّقها في حياتك؟</Label></Card>
+  </Page>;
 }
 
-function MissionList() {
-  const { progress, completeMission } = useProgress();
+function DailyPracticeCard({ task, completed }: { task: (typeof dailyPractices)[number]; completed: boolean }) {
+  const { completeDailyPractice } = useProgress();
+  const [expanded, setExpanded] = useState(false);
+  const [reflection, setReflection] = useState("");
   const [message, setMessage] = useState("");
-  return <Page><Label style={styles.eyebrow}>أثرنا في الحياة</Label><Label style={styles.pageTitle}>مهمات تصنع فرقاً</Label><Label style={styles.muted}>أفكار بسيطة لتطبيق ما نتعلّمه في حياتنا اليومية.</Label>{missions.map((mission) => {
-    const completed = progress.completedMissions.includes(mission.id);
-    return <Card key={mission.id} style={styles.missionCard}><Label style={styles.missionIcon}>{mission.icon}</Label><Label style={styles.cardHeading}>{mission.title}</Label><Label style={styles.muted}>{mission.detail}</Label><ActionButton title={completed ? "تم الإنجاز ✓" : "أنجزت هذه المهمة"} secondary disabled={completed} onPress={async () => {
+  const complete = async () => {
       try {
-        await completeMission(mission.id);
-        setMessage("رائع! حصلت على نقاط خبرة، شكراً لبصمتك الجميلة.");
+        await completeDailyPractice(task.id, reflection);
+        setExpanded(false);
+        setMessage(`تم تسجيل بصمتك اليومية · +${task.points} أثر`);
       } catch (error) {
-        setMessage(error instanceof Error ? error.message : "تعذّر حفظ الإنجاز.");
+        setMessage(error instanceof Error ? error.message : "تعذّر تسجيل الممارسة.");
       }
-    }} /></Card>;
-  })}{message ? <Label style={styles.successText}>{message}</Label> : null}</Page>;
+  };
+  return <Card style={[styles.practiceCard, completed && styles.practiceDone]}>
+    <View style={styles.practiceRow}>
+      <View style={[styles.practiceIcon, completed && styles.practiceIconDone]}><Label style={styles.missionIcon}>{completed ? "✓" : task.icon}</Label></View>
+      <View style={styles.flex}><Label style={styles.practiceCategory}>{task.category}</Label><Label style={styles.cardHeading}>{task.title}</Label></View>
+      <Label style={styles.practicePoints}>{completed ? "تم ✓" : `+${task.points}`}</Label>
+    </View>
+    {!completed && !expanded && <ActionButton title="سجّل هذه الممارسة" secondary onPress={() => { setExpanded(true); setMessage(""); }} />}
+    {!completed && expanded && <View style={styles.practiceForm}>
+      <Label style={styles.muted}>{task.reflection ? "اكتب فائدة صغيرة تعلمتها (مطلوب لهذا التحدي)." : "هل تود تدوين أثر هذه الخطوة؟ (اختياري)"}</Label>
+      <TextInput value={reflection} onChangeText={setReflection} style={styles.reflectionInput} multiline maxLength={280} placeholder="ماذا تعلّمت أو لاحظت؟" placeholderTextColor={colors.muted} textAlign="right" />
+      <View style={styles.practiceActions}><Pressable onPress={() => setExpanded(false)}><Label style={styles.cancelText}>إلغاء</Label></Pressable><View style={styles.flex}><ActionButton title="تأكيد الإنجاز" onPress={() => void complete()} /></View></View>
+    </View>}
+    {message ? <Label style={completed ? styles.successText : styles.error}>{message}</Label> : null}
+  </Card>;
 }
 
 export function ImpactScreen() {
@@ -394,7 +542,7 @@ export function NotificationsScreen() {
     { icon: "🔥", title: "حافظ على مواظبتك", detail: "دقائق قليلة اليوم تحافظ على سلسلة تعلّمك.", time: "تذكير" },
     { icon: "♡", title: "بصمة صغيرة تصنع فرقاً", detail: "اكتشف مهمات جديدة وشارك الأثر الجميل.", time: "رسالة" },
   ];
-  return <Page><Label style={styles.eyebrow}>صندوق الوارد</Label><Label style={styles.pageTitle}>الإشعارات</Label>{notifications.map((item) => <Card key={item.title} style={styles.rowCard}><Label style={styles.menuIcon}>{item.icon}</Label><View style={styles.flex}><Label style={styles.cardHeading}>{item.title}</Label><Label style={styles.muted}>{item.detail}</Label><Label style={styles.notificationTime}>{item.time}</Label></View></Card>)}<Label style={styles.muted}>تفضيل الإشعارات: {progress.notificationsEnabled ? "مفعّلة" : "متوقفة"}</Label></Page>;
+  return <Page><Label style={styles.eyebrow}>صندوق الوارد</Label><Label style={styles.pageTitle}>رسائل مشكاة</Label><Card style={styles.editorialNote}><Label style={styles.muted}>هذه رسائل معاينة داخل التطبيق؛ لا تُرسل إشعارات فعلية في هذه النسخة.</Label></Card>{notifications.map((item) => <Card key={item.title} style={styles.rowCard}><Label style={styles.menuIcon}>{item.icon}</Label><View style={styles.flex}><Label style={styles.cardHeading}>{item.title}</Label><Label style={styles.muted}>{item.detail}</Label><Label style={styles.notificationTime}>{item.time}</Label></View></Card>)}<Label style={styles.muted}>تفضيل الإشعارات: {progress.notificationsEnabled ? "مفعّلة" : "متوقفة"}</Label></Page>;
 }
 
 export function SettingsScreen() {
@@ -429,6 +577,25 @@ export function LoadingScreen() {
 }
 
 const styles = StyleSheet.create({
+  appShell: { flex: 1, backgroundColor: colors.cream },
+  headerSafeArea: { backgroundColor: colors.emerald },
+  brandHeader: { minHeight: 70, backgroundColor: colors.emerald, paddingHorizontal: spacing.md, paddingVertical: 9, flexDirection: "row-reverse", alignItems: "center", justifyContent: "space-between", borderBottomLeftRadius: 22, borderBottomRightRadius: 22 },
+  brandIdentity: { flexDirection: "row-reverse", alignItems: "center", gap: 9, flex: 1 },
+  brandEmblem: { width: 43, height: 43, borderRadius: 14, backgroundColor: "rgba(255,255,255,0.10)", borderWidth: 1, borderColor: "rgba(234,179,8,0.5)", alignItems: "center", justifyContent: "center" },
+  brandEmblemIcon: { color: colors.gold, fontSize: 25, lineHeight: 28 },
+  brandBook: { color: colors.paper, position: "absolute", bottom: -3, fontSize: 19, fontWeight: "900" },
+  brandCopy: { gap: 1, flex: 1 },
+  brandNameRow: { flexDirection: "row-reverse", alignItems: "center", gap: 5 },
+  brandName: { color: colors.paper, fontSize: 15, fontWeight: "900" },
+  countryPill: { color: colors.deepEmerald, backgroundColor: colors.gold, fontSize: 8, fontWeight: "800", paddingHorizontal: 5, paddingVertical: 2, borderRadius: 8 },
+  brandTagline: { color: colors.paleGold, fontSize: 10, fontWeight: "600", textAlign: "right" },
+  brandActions: { flexDirection: "row-reverse", alignItems: "center", gap: 7 },
+  headerButton: { width: 34, height: 34, borderRadius: 12, backgroundColor: "rgba(255,255,255,0.12)", alignItems: "center", justifyContent: "center" },
+  headerBell: { color: colors.paper, fontSize: 20 },
+  pointsPill: { flexDirection: "row-reverse", alignItems: "center", gap: 4, paddingHorizontal: 8, paddingVertical: 7, borderRadius: 13, backgroundColor: colors.deepEmerald, borderWidth: 1, borderColor: "rgba(234,179,8,0.45)" },
+  pointsIcon: { color: colors.gold, fontSize: 13 },
+  pointsValue: { color: colors.paper, fontWeight: "900", fontSize: 12 },
+  pointsLabel: { color: colors.paleGold, fontSize: 9 },
   welcomeWrap: { flex: 1, justifyContent: "center", alignItems: "center", gap: spacing.lg, padding: spacing.md },
   brandMark: { color: colors.gold, fontWeight: "900", fontSize: 16, letterSpacing: 4 },
   welcomeArt: { width: 194, height: 194, borderRadius: 100, backgroundColor: colors.paleEmerald, alignItems: "center", justifyContent: "center", borderWidth: 1, borderColor: "#D5E7DE" },
@@ -447,18 +614,31 @@ const styles = StyleSheet.create({
   linkText: { color: colors.emerald, fontWeight: "700", textAlign: "center", paddingVertical: 8 },
   backendNote: { color: colors.muted, fontSize: 11, lineHeight: 18, textAlign: "center", paddingHorizontal: spacing.md },
   tabBar: { height: 68, paddingBottom: 8, paddingTop: 6, backgroundColor: colors.paper, borderTopColor: colors.line },
-  tabLabel: { fontSize: 11, fontWeight: "600" },
+  tabLabel: { fontSize: 10, fontWeight: "600" },
   tabIcon: { color: colors.emerald, fontSize: 20, fontWeight: "600" },
+  sectionText: { color: colors.deepEmerald, fontSize: 17, fontWeight: "900", textAlign: "right" },
+  actionText: { color: colors.emerald, fontSize: 12, fontWeight: "800" },
   homeTop: { flexDirection: "row-reverse", justifyContent: "space-between", alignItems: "center" },
+  projectLabel: { color: colors.emerald, fontSize: 11, fontWeight: "700" },
   bell: { color: colors.emerald, fontSize: 23, padding: 8 },
-  hero: { backgroundColor: colors.emerald, borderColor: colors.emerald, padding: spacing.lg, gap: 13 },
+  hero: { backgroundColor: colors.emerald, borderColor: colors.emerald, padding: spacing.lg, gap: 11, overflow: "hidden" },
+  heroLantern: { position: "absolute", top: -25, left: -20, width: 120, height: 120, borderRadius: 70, backgroundColor: "rgba(234,179,8,0.11)", alignItems: "center", justifyContent: "center" },
+  heroLanternText: { color: colors.gold, fontSize: 76, opacity: 0.75 },
   heroGreeting: { color: "#DFEDE5", fontSize: 14, fontWeight: "600" },
-  heroTitle: { color: colors.paper, fontSize: 25, lineHeight: 35, fontWeight: "800", textAlign: "right", writingDirection: "rtl" },
-  heroCaption: { color: "#D1E2D9", textAlign: "right", writingDirection: "rtl" },
+  heroTagline: { color: colors.deepEmerald, backgroundColor: colors.gold, fontWeight: "900", fontSize: 12, paddingHorizontal: 11, paddingVertical: 5, borderRadius: 5, overflow: "hidden", alignSelf: "flex-end", transform: [{ rotate: "-1deg" }] },
+  heroTitle: { color: colors.paper, fontSize: 20, lineHeight: 31, fontWeight: "800", textAlign: "right", writingDirection: "rtl" },
+  heroCaption: { color: "#D1E2D9", fontSize: 12, lineHeight: 21, textAlign: "right", writingDirection: "rtl" },
+  levelCard: { padding: spacing.md, gap: 12 },
+  levelTop: { flexDirection: "row-reverse", alignItems: "center", gap: 10 },
+  levelIcon: { width: 46, height: 46, borderRadius: 15, backgroundColor: colors.paleGold, borderWidth: 1, borderColor: colors.gold, alignItems: "center", justifyContent: "center" },
+  levelIconText: { fontSize: 27, color: colors.emerald },
+  levelName: { color: colors.emerald, fontSize: 16, fontWeight: "900", textAlign: "right" },
+  xpScore: { color: colors.gold, fontWeight: "900", fontSize: 14, textAlign: "right" },
+  featuredHeader: { flexDirection: "row-reverse", justifyContent: "space-between", alignItems: "center", marginTop: 6 },
   statsRow: { flexDirection: "row-reverse", gap: 8 },
-  stat: { flex: 1, alignItems: "center", paddingHorizontal: 6, paddingVertical: 14, gap: 4 },
-  statValue: { color: colors.emerald, fontWeight: "800", fontSize: 17, textAlign: "center" },
-  statLabel: { color: colors.muted, fontSize: 10, textAlign: "center" },
+  stat: { flex: 1, alignItems: "center", paddingHorizontal: 5, paddingVertical: 9, gap: 4, backgroundColor: colors.cream, borderColor: colors.line },
+  statValue: { color: colors.emerald, fontWeight: "800", fontSize: 15, textAlign: "center" },
+  statLabel: { color: colors.muted, fontSize: 9, textAlign: "center" },
   streakCard: { backgroundColor: colors.paleGold, borderColor: "#EEE0C0" },
   row: { flexDirection: "row-reverse", justifyContent: "space-between", alignItems: "center" },
   streakCount: { color: colors.gold, fontWeight: "800" },
@@ -471,11 +651,60 @@ const styles = StyleSheet.create({
   categoryGrid: { flexDirection: "row-reverse", flexWrap: "wrap", gap: 10 },
   categoryTile: { width: "48%", minHeight: 102, borderRadius: 18, padding: 13, justifyContent: "space-between" },
   categoryIcon: { fontSize: 24, color: colors.emerald },
+  categoryIconBox: { width: 43, height: 43, borderRadius: 14, alignItems: "center", justifyContent: "center" },
   categoryName: { color: colors.ink, fontWeight: "700", textAlign: "right" },
   missionBanner: { backgroundColor: colors.paleEmerald, borderColor: "#D5E7DE", alignItems: "flex-end", padding: spacing.lg },
   missionIcon: { color: colors.emerald, fontSize: 28 },
   dailyCard: { backgroundColor: colors.paleGold, padding: spacing.lg, gap: 12 },
   dailyIcon: { color: colors.gold, fontSize: 38, textAlign: "right" },
+  dailyShortcut: { flexDirection: "row-reverse", alignItems: "center", gap: 10, backgroundColor: "#F5EFE6", borderColor: "#EAD9BA", padding: 12 },
+  dailyShortcutIcon: { width: 43, height: 43, borderRadius: 14, backgroundColor: colors.gold, alignItems: "center", justifyContent: "center" },
+  dailyShortcutEyebrow: { color: "#9E6B00", fontSize: 10, fontWeight: "800", textAlign: "right" },
+  shortcutButton: { backgroundColor: colors.emerald, borderRadius: 12, paddingHorizontal: 13, paddingVertical: 10 },
+  shortcutButtonText: { color: colors.paper, fontSize: 12, fontWeight: "800" },
+  quoteCard: { backgroundColor: colors.deepEmerald, borderColor: colors.deepEmerald, alignItems: "center", padding: spacing.lg },
+  quoteMark: { color: colors.gold, fontSize: 42, lineHeight: 40 },
+  quoteText: { color: colors.paper, fontSize: 16, lineHeight: 27, fontWeight: "800", textAlign: "center", writingDirection: "rtl" },
+  quoteAttribution: { color: colors.paleGold, fontSize: 11, marginTop: 5 },
+  pathBanner: { backgroundColor: colors.paleGold, borderColor: "#EAD9BA" },
+  pathBannerIcon: { color: colors.gold, fontSize: 30, textAlign: "right" },
+  editorialNote: { backgroundColor: colors.paleEmerald, borderColor: "#D5E7DE" },
+  gamesIntro: { backgroundColor: colors.deepEmerald, borderColor: colors.deepEmerald },
+  gameFeatureCard: { padding: 0, overflow: "hidden", gap: 12 },
+  gameFeatureHead: { flexDirection: "row-reverse", alignItems: "center", gap: 11, padding: 15 },
+  gameFeatureGreen: { backgroundColor: colors.emerald },
+  gameFeatureGold: { backgroundColor: colors.paleGold },
+  gameFeatureIcon: { width: 44, height: 44, borderRadius: 14, backgroundColor: "rgba(255,255,255,0.18)", justifyContent: "center", alignItems: "center" },
+  gameFeatureTitle: { color: colors.paper, fontWeight: "800", fontSize: 15, textAlign: "right" },
+  gameFeatureSub: { color: "#E8F3EF", fontSize: 11, textAlign: "right" },
+  gameFeatureTitleDark: { color: colors.deepEmerald },
+  gameFeatureSubDark: { color: colors.emerald },
+  gameFeatureFooter: { paddingHorizontal: 14, paddingBottom: 14, gap: 10 },
+  gameDuration: { color: colors.muted, fontSize: 11, textAlign: "right" },
+  dailyProgressCard: { backgroundColor: colors.emerald, borderColor: colors.emerald, gap: 12 },
+  dailyProgressValue: { color: colors.gold, fontWeight: "900", fontSize: 16 },
+  dailyProgressNote: { color: colors.paleGold, fontSize: 10, textAlign: "right", writingDirection: "rtl" },
+  practiceCard: { gap: 12 },
+  practiceDone: { backgroundColor: colors.paleEmerald, borderColor: "#B9D7C8" },
+  practiceRow: { flexDirection: "row-reverse", alignItems: "center", gap: 10 },
+  practiceIcon: { width: 40, height: 40, borderRadius: 13, backgroundColor: colors.paleGold, alignItems: "center", justifyContent: "center" },
+  practiceIconDone: { backgroundColor: colors.emerald },
+  practiceCategory: { color: "#9E6B00", fontSize: 10, fontWeight: "800", textAlign: "right" },
+  practicePoints: { color: colors.gold, fontSize: 13, fontWeight: "900" },
+  practiceForm: { gap: 9, paddingTop: 8, borderTopWidth: 1, borderTopColor: colors.line },
+  reflectionInput: { minHeight: 72, maxHeight: 120, borderWidth: 1, borderColor: colors.line, borderRadius: 14, backgroundColor: colors.cream, padding: 11, color: colors.ink, textAlignVertical: "top" },
+  practiceActions: { flexDirection: "row-reverse", alignItems: "center", gap: 15 },
+  cancelText: { color: colors.muted, fontWeight: "700" },
+  reflectionBanner: { backgroundColor: colors.paleGold, borderColor: "#EAD9BA" },
+  timerCard: { backgroundColor: colors.paleGold, padding: 11, borderRadius: 16, gap: 6 },
+  timerText: { color: colors.emerald, textAlign: "right", fontWeight: "800" },
+  contextPill: { alignSelf: "flex-end", color: colors.emerald, backgroundColor: colors.paleEmerald, borderRadius: 11, paddingHorizontal: 10, paddingVertical: 6, fontWeight: "700", fontSize: 11 },
+  answerCorrect: { backgroundColor: colors.paleEmerald, borderColor: colors.success },
+  answerWrong: { backgroundColor: "#FFF0E8", borderColor: colors.coral },
+  feedbackCorrect: { backgroundColor: colors.paleEmerald, borderColor: "#B9D7C8" },
+  feedbackHint: { backgroundColor: colors.paleGold, borderColor: "#EAD9BA" },
+  feedbackTitle: { color: colors.emerald, fontSize: 15, fontWeight: "900", textAlign: "right" },
+  badgeIntro: { backgroundColor: colors.paleGold, borderColor: "#EAD9BA" },
   pill: { alignSelf: "flex-end", color: colors.emerald, backgroundColor: colors.paleEmerald, overflow: "hidden", padding: 9, borderRadius: 12, fontWeight: "700", fontSize: 12 },
   gameHeader: { flexDirection: "row-reverse", justifyContent: "space-between", alignItems: "center" },
   back: { color: colors.emerald, fontWeight: "700" },
@@ -503,6 +732,7 @@ const styles = StyleSheet.create({
   resultCard: { alignItems: "stretch", padding: spacing.lg, gap: 12 },
   resultXp: { color: colors.gold, fontSize: 34, fontWeight: "900", textAlign: "center" },
   successText: { color: colors.success, fontWeight: "700", textAlign: "right" },
+  comingSoon: { color: colors.gold, fontSize: 11, fontWeight: "800", textAlign: "right" },
   profileHero: { alignItems: "center", padding: spacing.lg },
   avatar: { width: 70, height: 70, backgroundColor: colors.paleEmerald, borderRadius: 35, alignItems: "center", justifyContent: "center" },
   avatarText: { fontSize: 31, color: colors.emerald, fontWeight: "800" },
@@ -515,7 +745,13 @@ const styles = StyleSheet.create({
   toggle: { color: colors.emerald, fontWeight: "700" },
   adminNotice: { backgroundColor: colors.paleGold, borderColor: "#EEE0C0" },
   fieldLabel: { color: colors.ink, fontWeight: "700", textAlign: "right" },
+  chipRow: { flexDirection: "row-reverse", flexWrap: "wrap", gap: 8 },
+  selectionChip: { paddingHorizontal: 13, paddingVertical: 9, borderRadius: 14, borderWidth: 1, borderColor: colors.line, backgroundColor: colors.paper },
+  selectionChipActive: { backgroundColor: colors.paleEmerald, borderColor: colors.emerald },
+  selectionChipText: { color: colors.muted, fontSize: 12, fontWeight: "600" },
+  selectionChipTextActive: { color: colors.emerald, fontWeight: "800" },
   announcementInput: { minHeight: 100, textAlignVertical: "top", paddingTop: 13 },
+  headerError: { color: "#FFE1D9", fontSize: 11, textAlign: "right" },
   loading: { flex: 1, justifyContent: "center", alignItems: "center", gap: 18 },
 });
 

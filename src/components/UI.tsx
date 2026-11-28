@@ -3,11 +3,11 @@ import { Pressable, ScrollView, StyleSheet, StyleProp, Text, TextProps, View, Vi
 import { SafeAreaView } from "react-native-safe-area-context";
 import { colors, spacing } from "../theme";
 
-export function Page({ children, scroll = true }: PropsWithChildren<{ scroll?: boolean }>) {
+export function Page({ children, scroll = true, safeTop = true }: PropsWithChildren<{ scroll?: boolean; safeTop?: boolean }>) {
   const content = scroll
     ? <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>{children}</ScrollView>
     : <View style={[styles.content, { flex: 1 }]}>{children}</View>;
-  return <SafeAreaView style={styles.page}>{content}</SafeAreaView>;
+  return <SafeAreaView edges={safeTop ? undefined : ["left", "right", "bottom"]} style={styles.page}>{content}</SafeAreaView>;
 }
 
 export function Label({ children, style, ...props }: TextProps) {

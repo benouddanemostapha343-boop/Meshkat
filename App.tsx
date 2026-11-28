@@ -34,6 +34,8 @@ function NavigationRoot() {
   if (!ready) return <LoadingScreen />;
 
   return (
+    <>
+    <StatusBar style={progress.onboardingComplete ? "light" : "dark"} backgroundColor={progress.onboardingComplete ? colors.emerald : colors.cream} />
     <NavigationContainer>
       <Stack.Navigator screenOptions={{ headerShown: false, contentStyle: { backgroundColor: colors.cream }, animation: "slide_from_right" }}>
         {!progress.onboardingComplete ? (
@@ -55,13 +57,13 @@ function NavigationRoot() {
         <Stack.Screen name="Admin" component={AdminScreen} />
       </Stack.Navigator>
     </NavigationContainer>
+    </>
   );
 }
 
 export default function App() {
   return (
     <ProgressContextProvider>
-      <StatusBar style="dark" backgroundColor={colors.cream} />
       <NavigationRoot />
     </ProgressContextProvider>
   );

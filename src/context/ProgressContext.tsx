@@ -6,9 +6,10 @@ type ProgressContextValue = {
   ready: boolean;
   error: string | null;
   update: (patch: Partial<PlayerProgress>) => Promise<void>;
-  authenticate: (mode: "guest" | "login" | "register", email?: string, password?: string, displayName?: string) => Promise<void>;
+  authenticate: (mode: "guest" | "login" | "register", email?: string, password?: string, displayName?: string, profile?: Pick<PlayerProgress, "ageRange" | "wilaya" | "interests">) => Promise<void>;
   submitScore: (submission: ScoreSubmission) => Promise<ScoreReceipt>;
   completeMission: (missionId: string) => Promise<void>;
+  completeDailyPractice: (taskId: string, reflection: string) => Promise<void>;
 };
 
 const ProgressContext = createContext<ProgressContextValue | null>(null);
@@ -32,8 +33,8 @@ export function ProgressProvider({ children }: PropsWithChildren) {
     setError(null);
   }, [progress]);
 
-  const authenticate = useCallback(async (mode: "guest" | "login" | "register", email?: string, password?: string, displayName?: string) => {
-    const next = await progressProvider.authenticate(mode, email, password, displayName);
+  const authenticate = useCallback(async (mode: "guest" | "login" | "register", email?: string, password?: string, displayName?: string, profile?: Pick<PlayerProgress, "ageRange" | "wilaya" | "interests">) => {
+    const next = await progressProvider.authenticate(mode, email, password, displayName, profile);
     setProgress(next);
     setError(null);
   }, []);
@@ -51,7 +52,13 @@ export function ProgressProvider({ children }: PropsWithChildren) {
     setError(null);
   }, [progress]);
 
-  const value = useMemo(() => ({ progress, ready, error, update, authenticate, submitScore, completeMission }), [progress, ready, error, update, authenticate, submitScore, completeMission]);
+  const completeDailyPractice = useCallback(async (taskId: string, reflection: string) => {
+    const next = await progressProvider.completeDailyPractice(taskId, reflection, progress);
+    setProgress(next);
+    setError(null);
+  }, [progress]);
+
+  const value = useMemo(() => ({ progress, ready, error, update, authenticate, submitScore, completeMission, completeDailyPractice }), [progress, ready, error, update, authenticate, submitScore, completeMission, completeDailyPractice]);
   return <ProgressContext.Provider value={value}>{children}</ProgressContext.Provider>;
 }
 
