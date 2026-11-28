@@ -1,0 +1,24 @@
+{
+  "expo": {
+    "name": "بصمة مشكاة",
+    "slug": "basmat-mishkat",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "newArchEnabled": true,
+    "scheme": "basmatmishkat",
+    "ios": {
+      "supportsTablet": true,
+      "bundleIdentifier": "com.basmatmishkat.app"
+    },
+    "android": {
+      "package": "com.basmatmishkat.app",
+      "adaptiveIcon": {
+        "backgroundColor": "#0E5B48"
+      }
+    },
+    "extra": {
+      "supportsRTL": true
+    }
+  }
+}
